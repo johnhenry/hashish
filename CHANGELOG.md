@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **`engines.node` is now `>=26.0.0`** (0.0.0 on npm declares `>=18`), and CI runs on
+  Node 26 only.
+- Ids with the same string form (`1` and `'1'`) are now one document. They already shared
+  storage keys, but were listed and bucketed separately.
+
+### Added
+
+- `hashish.signature(text)`: the MinHash signature of unindexed text, synchronously.
+- `hashish.seed`: the seed in use. When `seed` is omitted, one is now generated and
+  `exportIndex()` records it, so `importIndex()` reproduces the signatures.
+
+### Fixed
+
+- Adding an id that was already indexed now replaces the document. Before, the id was
+  listed twice, the old text still matched, and `removeDocument()` left entries behind.
+  `MemoryStorage.addToBucket()` no longer stores the same id twice.
+- README: sharing a Redis index requires the same `seed` in every process, and
+  `node-redis` cannot be passed to `RedisStorage` without a wrapper.
+
 ## 0.0.0 — Renamed to `hashish`, then rescoped to `@johnhenry/hashish` (2026-09-10)
 
 Renamed the package (and the GitHub repo) from `lsh-js` to `hashish`, and renamed the

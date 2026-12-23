@@ -70,12 +70,24 @@ in-memory or a network-backed adapter like Redis.
 | `shingleUnit`           | `'char'`        | Shingle over characters or `'word'`s.                                           |
 | `numberOfHashFunctions` | `120`           | MinHash signature length. More = more accurate similarity estimates.            |
 | `bucketSize`            | `4`             | Default rows-per-band for `query()`; smaller = higher recall / lower precision. |
-| `seed`                  | random          | Seed the hash-function generator for reproducible signatures across runs.       |
+| `seed`                  | random          | Seed for the hash-function generator. Set it to share one storage backend.      |
+
+The seed in use (given or generated) is readable as `hashish.seed`.
 
 ### `hashish.addDocument(id, text): Promise<void>`
 
-Indexes a document under `id`. Throws on an empty document, or one too short to
-produce even a single shingle (e.g. whitespace-only text under word shingling).
+Indexes a document under `id`, replacing any document already indexed under that id.
+Throws on an empty document, or one too short to produce even a single shingle (e.g.
+whitespace-only text under word shingling); a rejected call leaves the old document in place.
+
+Ids are keyed by their string form, so `1` and `'1'` are the same document. Replacing a
+document takes several storage writes that are not atomic: do not add or remove the same
+id concurrently.
+
+### `hashish.signature(text): number[]`
+
+The MinHash signature of `text`, computed synchronously without indexing it: what
+`addDocument` would store for the same text. Throws if the text yields no shingles.
 
 ### `hashish.query({ id | text, bucketSize?, rerank?, minSimilarity?, limit? }): Promise<QueryResult[]>`
 
@@ -124,9 +136,8 @@ const migrated = await hashish.migrateTo(new RedisStorage(new Redis()))
 ```
 
 `exportIndex()`/`importIndex()` round-trip by replaying `addDocument()` for every
-document, so they work between _any_ two storage backends. Signatures only come back
-byte-identical if you set `seed` on the original `Hashish` — without it, the rebuilt index
-is still fully correct, just hashed with fresh random seeds. `migrateTo()` is shorthand
+document, so they work between _any_ two storage backends. The snapshot records the seed
+(given or generated), so signatures come back byte-identical. `migrateTo()` is shorthand
 for `Hashish.importIndex(await hashish.exportIndex(), destination)`.
 
 If you're moving between two `MemoryStorage` instances (e.g. serializing to disk and
@@ -137,13 +148,17 @@ import { MemoryStorage } from '@johnhenry/hashish'
 
 const json = JSON.stringify(hashish.storage) // MemoryStorage defines toJSON()
 const restoredStorage = MemoryStorage.fromJSON(JSON.parse(json))
-const restored = new Hashish({ ...originalOptions, storage: restoredStorage })
+const restored = new Hashish({ ...originalOptions, seed: hashish.seed, storage: restoredStorage })
 ```
+
+The dump does not include the seed or other options, so keep them with it: an instance
+with a different seed cannot match the stored signatures by text.
 
 This only round-trips into another `MemoryStorage` — it's a dump of that adapter's
 internal representation, not a portable format. A Redis-backed index doesn't need an
-equivalent: pointing another process at the same Redis instance already gives you a
-shared, durable index.
+equivalent: the data already lives in Redis. To share it, give every process the same
+`seed`, `shingleSize`, `shingleUnit` and `numberOfHashFunctions`. Without `seed`, each
+instance generates its own and their signatures do not match.
 
 ### Storage adapters
 
@@ -155,12 +170,30 @@ new Hashish({ storage: new MemoryStorage() })
 
 // share an index across processes / persist it, using any client you've already configured
 import Redis from 'ioredis'
-new Hashish({ storage: new RedisStorage(new Redis()) })
+new Hashish({ seed: 42, storage: new RedisStorage(new Redis()) })
 ```
 
 `RedisStorage` is duck-typed against a minimal `RedisLikeClient` interface (`get`,
 `set`, `del`, `sadd`, `srem`, `smembers`, `keys`) rather than depending on `ioredis`
-directly — pass in an `ioredis`, `node-redis`, or any compatible client.
+directly — pass in an `ioredis` client, or anything else with those method names.
+`node-redis` names the set commands `sAdd`, `sRem` and `sMembers`, so it needs a wrapper:
+
+```ts
+import { createClient } from 'redis'
+import { RedisStorage, type RedisLikeClient } from '@johnhenry/hashish'
+
+const client = await createClient().connect()
+const wrapper: RedisLikeClient = {
+  get: (key) => client.get(key),
+  set: (key, value) => client.set(key, value),
+  del: (key) => client.del(key),
+  sadd: (key, member) => client.sAdd(key, member),
+  srem: (key, member) => client.sRem(key, member),
+  smembers: (key) => client.sMembers(key),
+  keys: (pattern) => client.keys(pattern),
+}
+new RedisStorage(wrapper)
+```
 
 Implement `StorageAdapter` (see `src/types.ts`) to plug in another backend (SQL,
 DynamoDB, etc).

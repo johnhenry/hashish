@@ -22,7 +22,7 @@ export class MemoryStorage implements StorageAdapter {
 
   async addToBucket(key: string, id: DocumentId): Promise<void> {
     const bucket = (this.values.get(key) as DocumentId[] | undefined) ?? []
-    bucket.push(id)
+    if (!bucket.includes(id)) bucket.push(id)
     this.values.set(key, bucket)
   }
 

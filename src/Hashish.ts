@@ -17,6 +17,15 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : intersection / union
 }
 
+/**
+ * Storage keys are built from the id's string form, so `1` and `"1"` name the same
+ * document. Bucket members keep their type, so cleanup has to cover both.
+ */
+function idForms(id: DocumentId): DocumentId[] {
+  if (typeof id === 'number') return [id, String(id)]
+  return String(Number(id)) === id ? [id, Number(id)] : [id]
+}
+
 export class Hashish {
   /** The underlying storage adapter (the default `MemoryStorage` if none was injected). */
   readonly storage: StorageAdapter
@@ -24,7 +33,8 @@ export class Hashish {
   private readonly hash: Hash
   private readonly numberOfHashFunctions: number
   private readonly defaultBucketSize: number
-  private readonly seed?: number
+  /** The hash-function seed in use: `options.seed`, or the one generated when it was omitted. */
+  readonly seed: number
 
   constructor(options: HashishOptions = {}) {
     const shingleSize = options.shingleSize ?? DEFAULT_SHINGLE_SIZE
@@ -39,12 +49,12 @@ export class Hashish {
       throw new Error('bucketSize must be between 1 and numberOfHashFunctions')
     }
 
+    this.seed = options.seed ?? Math.floor(Math.random() * 2 ** 32)
     this.storage = options.storage ?? new MemoryStorage()
     this.shingle = new Shingle(shingleSize, shingleUnit)
-    this.hash = new Hash(numberOfHashFunctions, new RandomSeed(numberOfHashFunctions, options.seed))
+    this.hash = new Hash(numberOfHashFunctions, new RandomSeed(numberOfHashFunctions, this.seed))
     this.numberOfHashFunctions = numberOfHashFunctions
     this.defaultBucketSize = bucketSize
-    this.seed = options.seed
   }
 
   /**
@@ -80,6 +90,19 @@ export class Hashish {
     return intersection
   }
 
+  /**
+   * The MinHash signature of `text`, computed synchronously without indexing it: what
+   * `addDocument` would store for the same text.
+   */
+  signature(text: string): number[] {
+    const shingles = this.shingle.shingle(text)
+    if (shingles.length === 0) {
+      throw new Error(`Text is too short to produce a shingle of size ${this.shingle.size}.`)
+    }
+    return this.hash.getSignature(shingles)
+  }
+
+  /** Indexes `text` under `id`, replacing any document already indexed under that id. */
   async addDocument(id: DocumentId, text: string): Promise<void> {
     if (text.length === 0) {
       throw new Error('Cannot add an empty document.')
@@ -90,6 +113,7 @@ export class Hashish {
     }
     const signature = this.hash.getSignature(shingles)
 
+    await this.removeDocument(id)
     await this.storage.set(`document:${id}`, text)
     await this.storage.set(`signature:${id}`, signature)
     await Promise.all([
@@ -101,11 +125,12 @@ export class Hashish {
   async removeDocument(id: DocumentId): Promise<void> {
     const signature = await this.storage.get<number[]>(`signature:${id}`)
     if (!signature) return
+    const forms = idForms(id)
     await Promise.all([
-      ...signature.map((value, position) =>
-        this.storage.removeFromBucket(this.positionKey(position, value), id),
+      ...signature.flatMap((value, position) =>
+        forms.map((form) => this.storage.removeFromBucket(this.positionKey(position, value), form)),
       ),
-      this.storage.removeFromBucket(DOCUMENT_IDS_KEY, id),
+      ...forms.map((form) => this.storage.removeFromBucket(DOCUMENT_IDS_KEY, form)),
       this.storage.delete(`document:${id}`),
       this.storage.delete(`signature:${id}`),
     ])
@@ -168,7 +193,9 @@ export class Hashish {
     for (const band of bandCandidates) {
       for (const id of band) candidateIds.add(id)
     }
-    if (q.id !== undefined) candidateIds.delete(q.id)
+    if (q.id !== undefined) {
+      for (const form of idForms(q.id)) candidateIds.delete(form)
+    }
 
     let results: QueryResult[] = [...candidateIds].map((id) => ({ id }))
 
@@ -239,9 +266,8 @@ export class Hashish {
    * guarantee atomic bucket writes). Pass `storage` to load into something other than a
    * fresh `MemoryStorage` (e.g. a `RedisStorage` you want to seed with this data).
    *
-   * Signatures come out byte-identical to the original only if `data.options.seed` is
-   * set — without it, the rebuilt index still works correctly, just with freshly
-   * generated hash-function seeds.
+   * `exportIndex()` always records the seed, so signatures come out byte-identical to the
+   * original. A snapshot without `data.options.seed` still imports, with a new seed.
    */
   static async importIndex(data: HashishExport, storage?: StorageAdapter): Promise<Hashish> {
     const hashish = new Hashish({ ...data.options, storage })
