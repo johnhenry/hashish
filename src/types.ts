@@ -24,7 +24,10 @@ export interface HashishOptions {
   numberOfHashFunctions?: number
   /** Rows per LSH band, used when a query doesn't override it. Default: 4. */
   bucketSize?: number
-  /** Seed for the hash-function generator, for reproducible signatures across runs. */
+  /**
+   * Seed for the hash-function generator. Set it when more than one instance uses the same
+   * storage. Generated randomly if omitted; read it back from `hashish.seed`.
+   */
   seed?: number
 }
 
@@ -52,8 +55,8 @@ export interface QueryResult {
  * Portable snapshot of a `Hashish` index: its configuration plus every indexed document's
  * raw text. `Hashish.importIndex()` rebuilds an equivalent index from this by replaying
  * `addDocument` for each entry — so it works regardless of storage backend, at the cost
- * of re-shingling and re-hashing everything. Signatures only come out byte-identical on
- * import if `options.seed` is set (omitting it means a fresh random seed each time).
+ * of re-shingling and re-hashing everything. `exportIndex()` always fills `options.seed`, so
+ * signatures come out byte-identical on import.
  */
 export interface HashishExport {
   options: {
