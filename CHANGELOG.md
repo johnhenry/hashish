@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-26)
 
 ### Changed
 
@@ -22,6 +22,16 @@
   `MemoryStorage.addToBucket()` no longer stores the same id twice.
 - README: sharing a Redis index requires the same `seed` in every process, and
   `node-redis` cannot be passed to `RedisStorage` without a wrapper.
+
+### Upgrading
+
+- `^0.0.0` matches only `0.0.0`; change the range.
+- Node 26 or later is required.
+- If you use both `1` and `'1'` as ids for different documents, make them
+  different strings: the second one now replaces the first.
+- If you added a document again under the same id to have it twice, use two ids.
+- If several processes share an index (Redis), pass the same `seed` in each one.
+  This was needed before too, but the README did not say so.
 
 ## 0.0.0 — Renamed to `hashish`, then rescoped to `@johnhenry/hashish` (2026-09-10)
 
