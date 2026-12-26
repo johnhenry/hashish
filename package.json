@@ -1,6 +1,6 @@
 {
   "name": "@johnhenry/hashish",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Locality-Sensitive Hashing (MinHash) for fast, scalable approximate nearest-neighbor / similarity search over text. TypeScript, zero native dependencies, pluggable storage (in-memory or Redis).",
   "type": "module",
   "publishConfig": {
